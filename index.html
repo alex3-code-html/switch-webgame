@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Neon Dodge - Switch Edition</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: #0b0c10;
+      color: #66fcf1;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      touch-action: none;
+    }
+    canvas {
+      display: block;
+      background: radial-gradient(circle at center, #1f2833 0%, #0b0c10 100%);
+      box-shadow: 0 0 30px rgba(102, 252, 241, 0.2);
+    }
+    #ui {
+      position: absolute;
+      top: 20px;
+      left: 30px;
+      right: 30px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 28px;
+      font-weight: bold;
+      pointer-events: none;
+      text-shadow: 0 0 10px #45a29e;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(11, 12, 16, 0.85);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      z-index: 10;
+    }
+    h1 {
+      font-size: 64px;
+      margin: 0 0 10px 0;
+      color: #66fcf1;
+      text-shadow: 0 0 20px #45a29e;
+      letter-spacing: 4px;
+    }
+    p {
+      font-size: 24px;
+      color: #c5c6c7;
+      margin-bottom: 40px;
+    }
+    button {
+      background: #45a29e;
+      color: #0b0c10;
+      border: none;
+      padding: 20px 50px;
+      font-size: 28px;
+      font-weight: bold;
+      border-radius: 50px;
+      cursor: pointer;
+      box-shadow: 0 0 20px #66fcf1;
+      transition: transform 0.1s;
+    }
+    button:active {
+      transform: scale(0.95);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="ui">
+    <div>SCORE : <span id="score">0</span></div>
+    <div>RECORD : <span id="highscore">0</span></div>
+  </div>
+
+  <div id="overlay">
+    <h1 id="title">NEON DODGE</h1>
+    <p id="subtitle">Touchez l'écran ou bougez le curseur pour esquiver les blocs rouges et attraper les orbes jaunes !</p>
+    <button id="startBtn">JOUER</button>
+  </div>
+
+  <canvas id="gameCanvas"></canvas>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const highscoreEl = document.getElementById('highscore');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const subtitleEl = document.getElementById('subtitle');
+    const startBtn = document.getElementById('startBtn');
+
+    let width, height;
+    function resize() {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    let isPlaying = false;
+    let score = 0;
+    let highscore = localStorage.getItem('neonDodgeHigh') || 0;
+    highscoreEl.textContent = highscore;
+
+    const player = { x: width / 2, y: height / 2, targetX: width / 2, targetY: height / 2, radius: 18 };
+    let enemies = [];
+    let orbs = [];
+    let particles = [];
+    let frame = 0;
+
+    function updateTarget(clientX, clientY) {
+      player.targetX = clientX;
+      player.targetY = clientY;
+    }
+
+    window.addEventListener('mousemove', e => updateTarget(e.clientX, e.clientY));
+    window.addEventListener('touchstart', e => {
+      if (isPlaying) updateTarget(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    window.addEventListener('touchmove', e => {
+      if (isPlaying) updateTarget(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+
+    function spawnEnemy() {
+      const side = Math.floor(Math.random() * 4);
+      let x, y, vx, vy;
+      const speed = 3 + Math.min(score * 0.05, 7);
+
+      if (side === 0) { x = Math.random() * width; y = -30; }
+      else if (side === 1) { x = width + 30; y = Math.random() * height; }
+      else if (side === 2) { x = Math.random() * width; y = height + 30; }
+      else { x = -30; y = Math.random() * height; }
+
+      const angle = Math.atan2(player.y - y, player.x - x) + (Math.random() - 0.5) * 0.5;
+      vx = Math.cos(angle) * speed;
+      vy = Math.sin(angle) * speed;
+
+      enemies.push({ x, y, vx, vy, size: 22 + Math.random() * 15 });
+    }
+
+    function spawnOrb() {
+      orbs.push({
+        x: 60 + Math.random() * (width - 120),
+        y: 60 + Math.random() * (height - 120),
+        radius: 12,
+        pulse: 0
+      });
+    }
+
+    function createExplosion(x, y, color) {
+      for (let i = 0; i < 15; i++) {
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * 10,
+          vy: (Math.random() - 0.5) * 10,
+          life: 1,
+          color
+        });
+      }
+    }
+
+    function startGame() {
+      score = 0;
+      scoreEl.textContent = score;
+      player.x = player.targetX = width / 2;
+      player.y = player.targetY = height / 2;
+      enemies = [];
+      orbs = [];
+      particles = [];
+      frame = 0;
+      isPlaying = true;
+      overlay.style.display = 'none';
+      spawnOrb();
+      loop();
+    }
+
+    function gameOver() {
+      isPlaying = false;
+      createExplosion(player.x, player.y, '#66fcf1');
+      if (score > highscore) {
+        highscore = score;
+        localStorage.setItem('neonDodgeHigh', highscore);
+        highscoreEl.textContent = highscore;
+      }
+      titleEl.textContent = 'PERDU !';
+      subtitleEl.textContent = `Score final : ${score} points`;
+      startBtn.textContent = 'REJOUER';
+      overlay.style.display = 'flex';
+    }
+
+    function loop() {
+      if (!isPlaying) return;
+      requestAnimationFrame(loop);
+      frame++;
+
+      ctx.fillStyle = 'rgba(11, 12, 16, 0.3)';
+      ctx.fillRect(0, 0, width, height);
+
+      // Mouvement fluide du joueur
+      player.x += (player.targetX - player.x) * 0.18;
+      player.y += (player.targetY - player.y) * 0.18;
+
+      // Apparition des ennemis
+      const spawnRate = Math.max(15, 45 - Math.floor(score / 5));
+      if (frame % spawnRate === 0) spawnEnemy();
+
+      // Orbes bonus
+      for (let i = orbs.length - 1; i >= 0; i--) {
+        const o = orbs[i];
+        o.pulse += 0.1;
+        const r = o.radius + Math.sin(o.pulse) * 3;
+
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffe600';
+        ctx.shadowColor = '#ffe600';
+        ctx.shadowBlur = 15;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        const dist = Math.hypot(player.x - o.x, player.y - o.y);
+        if (dist < player.radius + o.radius) {
+          score += 5;
+          scoreEl.textContent = score;
+          createExplosion(o.x, o.y, '#ffe600');
+          orbs.splice(i, 1);
+          spawnOrb();
+        }
+      }
+
+      // Ennemis
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        e.x += e.vx;
+        e.y += e.vy;
+
+        ctx.fillStyle = '#ff2a5f';
+        ctx.shadowColor = '#ff2a5f';
+        ctx.shadowBlur = 10;
+        ctx.fillRect(e.x - e.size / 2, e.y - e.size / 2, e.size, e.size);
+        ctx.shadowBlur = 0;
+
+        // Collision joueur
+        const dist = Math.hypot(player.x - e.x, player.y - e.y);
+        if (dist < player.radius + e.size * 0.45) {
+          gameOver();
+          return;
+        }
+
+        // Nettoyage hors écran
+        if (e.x < -100 || e.x > width + 100 || e.y < -100 || e.y > height + 100) {
+          enemies.splice(i, 1);
+          score += 1;
+          scoreEl.textContent = score;
+        }
+      }
+
+      // Particules
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= 0.04;
+        if (p.life <= 0) {
+          particles.splice(i, 1);
+        } else {
+          ctx.globalAlpha = p.life;
+          ctx.fillStyle = p.color;
+          ctx.fillRect(p.x, p.y, 6, 6);
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      // Dessin du joueur
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+      ctx.fillStyle = '#66fcf1';
+      ctx.shadowColor = '#66fcf1';
+      ctx.shadowBlur = 20;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    startBtn.addEventListener('click', startGame);
+  </script>
+</body>
+</html>
